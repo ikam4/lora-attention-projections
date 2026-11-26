@@ -1,0 +1,47 @@
+{
+  "baseline": {
+    "mean_official_accuracy": 0.8138379204892967,
+    "sample_std_official_accuracy": 0.018288797727684554,
+    "paired_deltas_vs_baseline_pp": {
+      "42": 0.0,
+      "43": 0.0,
+      "44": 0.0
+    }
+  },
+  "q": {
+    "mean_official_accuracy": 0.8983180428134556,
+    "sample_std_official_accuracy": 0.005656975759536975,
+    "paired_deltas_vs_baseline_pp": {
+      "42": 10.206422018348626,
+      "43": 7.568807339449535,
+      "44": 7.568807339449535
+    }
+  },
+  "v": {
+    "mean_official_accuracy": 0.9159021406727829,
+    "sample_std_official_accuracy": 0.003503498237733826,
+    "paired_deltas_vs_baseline_pp": {
+      "42": 12.614678899082566,
+      "43": 8.371559633027514,
+      "44": 9.633027522935777
+    }
+  },
+  "qv": {
+    "mean_official_accuracy": 0.9224006116207951,
+    "sample_std_official_accuracy": 0.004341673047247887,
+    "paired_deltas_vs_baseline_pp": {
+      "42": 12.385321100917434,
+      "43": 9.518348623853202,
+      "44": 10.6651376146789
+    }
+  },
+  "qkvo": {
+    "mean_official_accuracy": 0.9231651376146789,
+    "sample_std_official_accuracy": 0.0030341184759915163,
+    "paired_deltas_vs_baseline_pp": {
+      "42": 12.72935779816513,
+      "43": 9.747706422018343,
+      "44": 10.321100917431192
+    }
+  }
+}
