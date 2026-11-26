@@ -1,0 +1,36 @@
+{
+  "variant": "qv",
+  "seed": 42,
+  "smoke": false,
+  "model": "Qwen/Qwen2.5-0.5B",
+  "model_revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "trainable_parameters": {
+    "lora": 540672,
+    "total": 542464
+  },
+  "best_epoch": 2,
+  "history": [
+    {
+      "epoch": 1,
+      "dev_accuracy": 0.909
+    },
+    {
+      "epoch": 2,
+      "dev_accuracy": 0.917
+    }
+  ],
+  "elapsed_train_and_dev_seconds": 272.4422351989999,
+  "peak_cuda_allocated_bytes": 3301480960,
+  "device": "Tesla T4",
+  "precision": "amp-fp16",
+  "python": "3.12.3",
+  "versions": {
+    "torch": "2.7.1+cu126",
+    "transformers": "4.51.3",
+    "peft": "0.15.2",
+    "datasets": "3.6.0"
+  },
+  "microbatch_size": 8,
+  "effective_batch_size": 32,
+  "learning_rate": 0.0002
+}
