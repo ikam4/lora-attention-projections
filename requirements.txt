@@ -1,0 +1,11 @@
+torch==2.7.1
+transformers==4.51.3
+peft==0.15.2
+accelerate==1.7.0
+datasets==3.6.0
+huggingface-hub==0.32.4
+safetensors==0.5.3
+scikit-learn==1.6.1
+numpy==1.26.4
+pyarrow==19.0.1
+pandas==2.2.3
