@@ -4,6 +4,7 @@ import math
 import platform
 import re
 import time
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
@@ -18,42 +19,62 @@ from data import load_splits
 
 MODEL = "Qwen/Qwen2.5-0.5B"
 MODEL_REVISION = "060db6499f32faf8b98477b0a26969ef7d8b9987"
-RANK = 8
-ALPHA = 16
 DROPOUT = 0.05
 LEARNING_RATE = 2e-4
 EFFECTIVE_BATCH = 32
-TARGETS = {
-    "baseline": (),
-    "q": ("q_proj",),
-    "v": ("v_proj",),
-    "qv": ("q_proj", "v_proj"),
-    "qkvo": ("q_proj", "k_proj", "v_proj", "o_proj"),
+HEAD_PARAMETERS = 1792
+Q_V = ("q_proj", "v_proj")
+Q_K_V_O = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+
+@dataclass(frozen=True)
+class Variant:
+    targets: tuple[str, ...]
+    rank: int
+    adapter_parameters: int
+
+    @property
+    def alpha(self):
+        return 2 * self.rank
+
+    def parameter_counts(self):
+        return {"lora": self.adapter_parameters, "total": self.adapter_parameters + HEAD_PARAMETERS}
+
+
+VARIANTS = {
+    "baseline": Variant((), 0, 0),
+    "q": Variant(("q_proj",), 8, 344064),
+    "v": Variant(("v_proj",), 8, 196608),
+    "qv": Variant(Q_V, 8, 540672),
+    "qkvo": Variant(Q_K_V_O, 8, 1081344),
+    "qkvo-r4": Variant(Q_K_V_O, 4, 540672),
+    "qv-r16": Variant(Q_V, 16, 1081344),
 }
-ADAPTER_COUNTS = {"baseline": 0, "q": 344064, "v": 196608, "qv": 540672, "qkvo": 1081344}
 
 
 def configure_model(model, variant, seed):
+    config = VARIANTS[variant]
     model.requires_grad_(False)
     model.config.use_cache = False
     head_generator = torch.Generator().manual_seed(seed)
     with torch.no_grad():
         model.score.weight.normal_(std=model.config.initializer_range, generator=head_generator)
     model.score.requires_grad_(True)
-    if not TARGETS[variant]:
+    if not config.targets:
         return model
     return get_peft_model(model, LoraConfig(
         task_type=TaskType.SEQ_CLS,
-        target_modules=list(TARGETS[variant]),
+        target_modules=list(config.targets),
         modules_to_save=["score"],
-        r=RANK,
-        lora_alpha=ALPHA,
+        r=config.rank,
+        lora_alpha=config.alpha,
         lora_dropout=DROPOUT,
         bias="none",
     ))
 
 
 def audit_trainable(model, variant):
+    config = VARIANTS[variant]
     adapters = {}
     heads = {}
     for name, parameter in model.named_parameters():
@@ -62,6 +83,9 @@ def audit_trainable(model, variant):
         match = re.search(r"\.layers\.(\d+)\.self_attn\.(\w+)\.lora_([AB])\.default\.weight$", name)
         if match:
             layer, projection, matrix = match.groups()
+            rank_axis = 0 if matrix == "A" else 1
+            if parameter.ndim != 2 or parameter.shape[rank_axis] != config.rank:
+                raise RuntimeError(f"Unexpected LoRA rank: {name} {tuple(parameter.shape)}")
             adapters[int(layer), projection, matrix] = parameter.numel()
         elif name == "score.weight" or name.endswith(".score.modules_to_save.default.weight"):
             heads[name] = parameter.numel()
@@ -70,13 +94,15 @@ def audit_trainable(model, variant):
 
     expected_keys = {
         (layer, projection, matrix)
-        for layer in range(24) for projection in TARGETS[variant] for matrix in ("A", "B")
+        for layer in range(24) for projection in config.targets for matrix in ("A", "B")
     }
-    if adapters.keys() != expected_keys or len(heads) != 1 or sum(heads.values()) != 1792:
+    head_parameters = sum(heads.values())
+    if adapters.keys() != expected_keys or len(heads) != 1 or head_parameters != HEAD_PARAMETERS:
         raise RuntimeError("Trainable projection or head layout disagrees with the protocol")
-    if sum(adapters.values()) != ADAPTER_COUNTS[variant]:
+    adapter_parameters = sum(adapters.values())
+    if adapter_parameters != config.adapter_parameters:
         raise RuntimeError("Trainable adapter parameter count disagrees with the protocol")
-    return {"lora": sum(adapters.values()), "total": sum(adapters.values()) + sum(heads.values())}
+    return {"lora": adapter_parameters, "total": adapter_parameters + head_parameters}
 
 
 @torch.inference_mode()
@@ -135,6 +161,10 @@ def run(args):
     model.to(device)
     train_size, dev_size, epochs = (32, 16, 1) if args.smoke else (8000, 2000, 2)
     train, dev, manifest = load_splits(tokenizer, train_size, dev_size)
+    if args.expected_split is not None:
+        expected = json.loads(args.expected_split.read_text(encoding="utf-8"))
+        if manifest != expected:
+            raise ValueError(f"Data split differs from {args.expected_split}")
     collator = DataCollatorWithPadding(tokenizer)
     order = torch.Generator().manual_seed(args.seed)
     train_loader = DataLoader(train, batch_size=args.batch_size, shuffle=True,
@@ -163,12 +193,15 @@ def run(args):
             save_file(checkpoint, args.output / "best.tmp")
             (args.output / "best.tmp").replace(args.output / "best.safetensors")
 
+    config = VARIANTS[args.variant]
     write_json(args.output / "metrics.json", {
         "variant": args.variant,
         "seed": args.seed,
         "smoke": args.smoke,
         "model": MODEL,
         "model_revision": MODEL_REVISION,
+        "lora_rank": config.rank,
+        "lora_alpha": config.alpha,
         "trainable_parameters": counts,
         "best_epoch": best_epoch,
         "history": history,
@@ -186,10 +219,11 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Train a Qwen2.5 SST-2 classification variant.")
-    parser.add_argument("--variant", choices=TARGETS, required=True)
+    parser.add_argument("--variant", choices=VARIANTS, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--batch-size", type=int, choices=(1, 2, 4, 8, 16, 32), default=8)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expected-split", type=Path, help="Verify the saved split before training.")
     parser.add_argument("--smoke", action="store_true", help="Use 32 train and 16 dev rows for one epoch.")
     parser.add_argument("--cpu", action="store_true", help="Use CPU FP32 for the smoke run.")
     args = parser.parse_args()
